@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+.pytest_cache/
+
+# Data — never commit
+data/
+*.csv
+*.csv.gz
+*.parquet
+*.parquet/
+*.joblib
+
+# C++ build artefacts and generated CSVs
+cpp/*.exe
+cpp/*.o
+cpp/*.obj
+cpp/build/
+cpp/mc_distribution.csv
+cpp/hazards_2015.csv
+cpp/actuals_2015.csv
+
+# Generated outputs — keep out of repo, regenerate via scripts
+waterfall_dashboard.html
+
+# Debug/dev files
+debug_fit.py
+
+# Notebooks
+.ipynb_checkpoints/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log

@@ -1,0 +1,36 @@
+# CREDITFLOW — portfolio construction & eligibility rules
+# All exclusion rules documented here. Code reads this file; no rule
+# should be hard-coded in Python.
+
+eligibility:
+  # Funded amount must be plausible
+  funded_amnt_min: 500.0
+  funded_amnt_max: 50000.0
+
+  # Term must be one of the two LendingClub products
+  allowed_terms_months: [36, 60]
+
+  # Interest rate sanity
+  int_rate_min: 0.0
+  int_rate_max: 40.0
+
+  # Installment reconciliation: exclude loans where our annuity formula
+  # cannot reproduce LC's reported installment within tolerance.
+  # This isolates historical rate-restatement / fee-folded anomalies
+  # (~0.08% of the raw dataset).
+  installment_rel_err_max: 0.005
+
+  # Loan status must be usable for cash-flow modelling
+  allowed_statuses:
+    - "Fully Paid"
+    - "Charged Off"
+    - "Current"
+    - "Late (16-30 days)"
+    - "Late (31-120 days)"
+    - "In Grace Period"
+    - "Default"
+
+sample:
+  # For dev/testing: how many raw rows to read before eligibility filtering
+  # null means all rows (~2.26M)
+  nrows_dev: 50000
