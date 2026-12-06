@@ -1,4 +1,5 @@
 # CREDITFLOW
+
 ### Loan Portfolio Cash Flow, Structured Finance & Backtesting Framework
 
 **Quantitative Finance · Credit Risk Modelling · Structured Finance · Financial Engineering · Model Validation**
@@ -22,6 +23,7 @@ The framework models:
 - Multi-tranche securitisation and payment waterfalls.
 - Senior, Mezzanine, and Equity tranche performance.
 - Historical backtesting using a standalone C++17 engine.
+- Monte Carlo simulation of portfolio-level credit losses.
 
 The project uses the same underlying LendingClub dataset as an existing credit-risk project, but has a **separate research objective, methodology, implementation, and repository**.
 
@@ -42,6 +44,7 @@ The primary objective is to move beyond borrower-level credit risk prediction an
 | Structured Finance | Senior / Mezzanine / Equity securitisation waterfall |
 | Capital Structure | 70% Senior / 20% Mezzanine / 10% Equity |
 | Backtesting | Independent C++17 historical replay engine |
+| Monte Carlo Simulation | 1,000 stochastic simulations across 420,616 loans |
 | Visualisation | Interactive Plotly waterfall dashboard |
 | Model Validation | Default-rate error of +0.82 percentage points |
 | Prepayment Validation | Prepayment-rate error of +0.65 percentage points |
@@ -225,7 +228,7 @@ Where:
 - **EAD:** Exposure at Default
 - **Net Recovery:** Recovery amount after accounting for the modelled recovery assumptions
 
-### Mature Vintage Analysis
+### 6.1 Mature Vintage Analysis
 
 The LGD estimation uses mature loan vintages from 2013Q1 to 2015Q4.
 
@@ -252,7 +255,7 @@ It transforms loan-level behavioural cash flows into structured investment cash 
 
 ### 7.1 Portfolio Construction
 
-A simulated pool of 10,000 loans is selected from the 2015Q1–2015Q4 vintages.
+A simulated pool of 10,000 loans is selected with replacement from the 2015Q1–2015Q4 vintages.
 
 | Portfolio Parameter | Value |
 |---|---:|
@@ -403,7 +406,59 @@ These results demonstrate the ability of the framework to translate loan-level h
 
 ---
 
-## 9. Technology Stack
+## 9. Monte Carlo Portfolio Simulation
+
+CREDITFLOW extends its expected-value backtesting framework with a **Monte Carlo simulation engine implemented in C++17**.
+
+Rather than relying exclusively on probability-weighted expected outcomes, the simulation generates individual loan-level event paths through the fitted hazard surfaces.
+
+The engine samples each loan's fate month by month, allowing portfolio outcomes to vary across simulation paths.
+
+This produces a distribution of portfolio losses rather than a single deterministic estimate.
+
+### 9.1 Simulation Configuration
+
+| Parameter | Value |
+|---|---:|
+| Simulation Paths | 1,000 |
+| Test Population | 420,616 loans |
+| Historical Vintage | 2015Q1–2015Q4 |
+| Simulation Method | Discrete loan-level event sampling |
+| Engine | C++17 |
+
+### 9.2 Monte Carlo Results
+
+| Metric | Actual | MC Mean | MC P5 | MC P50 | MC P95 |
+|---|---:|---:|---:|---:|---:|
+| Default Rate | 17.95% | 18.77% | 18.68% | 18.77% | 18.87% |
+| Portfolio Loss | $1.070B | $1.151B | $1.144B | $1.151B | $1.157B |
+
+### 9.3 Simulation Interpretation
+
+The P5–P95 portfolio loss spread is approximately **$13 million on a $1.15 billion expected loss**, representing approximately 1.1% of the expected loss.
+
+This relatively narrow distribution illustrates the diversification effect across a large portfolio of approximately 420,000 loans.
+
+The results indicate that aggregate portfolio loss variability arising from individual loan-level event sampling is relatively small compared with the difference between modelled and realised historical losses.
+
+The dominant uncertainty in this backtest is therefore **model error rather than process noise**.
+
+### 9.4 Key Findings
+
+- The model systematically overpredicts defaults by approximately 0.82 percentage points.
+- The Monte Carlo mean default rate is 18.77%, compared with the realised 17.95%.
+- Expected portfolio loss is approximately 7.5% higher than realised portfolio loss.
+- The P5–P95 loss range remains relatively narrow across 1,000 simulation paths.
+
+The simulation demonstrates how individual loan-level uncertainty can be aggregated into a portfolio-level loss distribution.
+
+**Monte Carlo Distribution**
+
+![Monte Carlo Distributions](docs/mc_distribution.png)
+
+---
+
+## 10. Technology Stack
 
 | Technology | Application |
 |---|---|
@@ -412,14 +467,14 @@ These results demonstrate the ability of the framework to translate loan-level h
 | Scikit-learn | Logistic regression hazard models |
 | PyArrow / Parquet | Efficient analytical data storage |
 | Joblib | Model persistence |
-| C++17 | Independent backtesting engine |
+| C++17 | Independent backtesting and Monte Carlo simulation |
 | Plotly | Interactive waterfall visualisation |
 | Pytest | Unit and regression testing |
 | YAML | Portfolio configuration |
 
 ---
 
-## 10. Repository Structure
+## 11. Repository Structure
 
 ```text
 CREDITFLOW/
@@ -475,7 +530,8 @@ CREDITFLOW/
 ├── tests/
 │
 ├── docs/
-│   └── methodology.md
+│   ├── methodology.md
+│   └── mc_distribution.png
 │
 ├── README.md
 ├── requirements.txt
@@ -484,7 +540,7 @@ CREDITFLOW/
 
 ---
 
-## 11. Installation and Execution
+## 12. Installation and Execution
 
 ### Prerequisites
 
@@ -493,20 +549,20 @@ CREDITFLOW/
 - Git
 - LendingClub raw accepted-loan dataset
 
-### 11.1 Clone the Repository
+### 12.1 Clone the Repository
 
 ```bash
 git clone <YOUR_REPOSITORY_URL>
 cd CREDITFLOW
 ```
 
-### 11.2 Create a Virtual Environment
+### 12.2 Create a Virtual Environment
 
 ```bash
 python -m venv .venv
 ```
 
-Activate the environment:
+Activate the environment.
 
 **Windows:**
 
@@ -520,13 +576,13 @@ Activate the environment:
 source .venv/bin/activate
 ```
 
-### 11.3 Install Dependencies
+### 12.3 Install Dependencies
 
 ```bash
 pip install -r requirements.txt
 ```
 
-### 11.4 Execute the Modelling Pipeline
+### 12.4 Execute the Modelling Pipeline
 
 Run the scripts in the following order.
 
@@ -572,20 +628,20 @@ Generates the interactive Plotly waterfall dashboard.
 
 Open the resulting `waterfall_dashboard.html` file in a browser.
 
-**Step 6 — Run C++ Backtesting**
+**Step 6 — Export Data for C++ Backtesting**
 
 ```bash
 python scripts/export_for_cpp.py
 ```
 
-Compile the C++17 engine:
+**Step 7 — Compile the C++17 Engine**
 
 ```bash
 cd cpp
 g++ -O3 -std=c++17 main.cpp -o backtest.exe
 ```
 
-Execute:
+**Step 8 — Execute the Backtesting Engine**
 
 ```bash
 ./backtest.exe
@@ -597,9 +653,11 @@ On Windows, the executable can also be launched using:
 backtest.exe
 ```
 
+The C++ engine performs the historical replay and Monte Carlo simulation using the exported model inputs.
+
 ---
 
-## 12. Testing and Validation
+## 13. Testing and Validation
 
 CREDITFLOW includes a dedicated test suite covering its core modelling and financial calculation components.
 
@@ -623,7 +681,7 @@ The framework also includes historical reconciliation and out-of-sample backtest
 
 ---
 
-## 13. Key Takeaways
+## 14. Key Takeaways
 
 CREDITFLOW demonstrates how loan-level credit risk modelling can be extended into portfolio cash flow analysis and structured finance investment evaluation.
 
@@ -653,13 +711,17 @@ Built a C++17 replay engine achieving:
 - +0.65 percentage-point prepayment-rate error.
 - +7.5% portfolio loss overestimation.
 
-**6. End-to-End Quantitative Finance Engineering**
+**6. Monte Carlo Simulation**
+
+Implemented 1,000 stochastic simulation paths across 420,616 loans to generate portfolio-level default and loss distributions.
+
+**7. End-to-End Quantitative Finance Engineering**
 
 Integrated data engineering, statistical modelling, financial calculations, structured credit mechanics, software testing, and independent backtesting into one reproducible framework.
 
 ---
 
-## 14. Limitations and Future Development
+## 15. Limitations and Future Development
 
 Although CREDITFLOW implements a complete loan-to-securitisation modelling workflow, several areas remain open for further research.
 
@@ -668,41 +730,48 @@ Although CREDITFLOW implements a complete loan-to-securitisation modelling workf
 | Recovery Modelling | Fixed six-month recovery lag | Empirical recovery timing curves |
 | Delinquency Modelling | No intermediate delinquency transitions | Multi-state credit transition framework |
 | Scenario Analysis | No completed scenario runs | Macroeconomic and credit stress scenarios |
-| Monte Carlo Simulation | Expected-value backtesting | Stochastic portfolio loss distributions |
+| Monte Carlo Simulation | Current implementation uses 1,000 paths | Larger simulation sets and convergence analysis |
 | Waterfall Triggers | Simplified sequential-pay structure | Performance triggers and turbo amortisation |
 | LGD Modelling | Aggregate mature-vintage assumptions | Loan-level or segment-specific LGD models |
 
+### Planned Extensions
+
+**1. Dynamic Recovery Modelling**
+
+Replace the fixed recovery lag with empirically estimated recovery timing distributions.
+
+**2. Multi-State Credit Risk Modelling**
+
+Introduce delinquency states and transition probabilities to represent the progression from performing loans to delinquency and eventual default.
+
+**3. Macroeconomic Stress Testing**
+
+Apply scenario-dependent hazard multipliers to investigate the sensitivity of portfolio performance to deteriorating economic conditions.
+
+**4. Advanced Monte Carlo Analysis**
+
+Increase the number of simulation paths and conduct convergence analysis to evaluate the stability of estimated portfolio loss distributions.
+
+**5. Advanced Securitisation Mechanics**
+
+Implement performance triggers, turbo amortisation, and additional waterfall structures to evaluate more sophisticated structured credit arrangements.
+
 ---
 
-## Monte Carlo simulation
+## 16. Disclaimer
 
-The C++ engine also runs a **full Monte Carlo simulation** — 1,000 discrete paths through the fitted hazard surfaces, sampling each loan's fate month by month. This produces a **distribution** of loss outcomes rather than a point estimate.
+CREDITFLOW is an independent educational and quantitative research project developed for demonstrating credit risk modelling, cash flow analysis, structured finance mechanics, and model validation.
 
-### Results (1,000 simulations, 420,616 loans)
+The portfolio, hazard estimates, securitisation results, and backtesting outputs are based on historical LendingClub data and stated modelling assumptions.
 
-| Metric | Actual | MC Mean | MC P5 | MC P50 | MC P95 |
-|---|---:|---:|---:|---:|---:|
-| Default rate | 17.95% | 18.77% | 18.68% | 18.77% | 18.87% |
-| Portfolio loss | $1.070 B | $1.151 B | $1.144 B | $1.151 B | $1.157 B |
+The results do not represent actual investment performance, an issued securitisation, or investment recommendations.
 
-The **P5–P95 spread of loss is only $13M on $1.15B** (~1.1% of loss). This is diversification in action: 420,000 loans reduce aggregate loss variance nearly to zero. The dominant uncertainty is **model error** (the +7.5% mean-vs-actual gap), not process noise.
-
-### Interpretation
-
-- The model **systematically over-predicts defaults by ~0.82 pp** (18.77% vs 17.95%).
-- Because loss ∝ default rate, this carries through to a **~7.5% over-prediction of loss**.
-- The model is **conservative** — a desirable property for credit risk, since reserves based on this model would slightly over-reserve rather than under-reserve.
-
-![Monte Carlo distributions](docs/mc_distribution.png)
+---
 
 ## Project Summary
 
 **CREDITFLOW | Loan Portfolio Cash Flow, Structured Finance & Backtesting Framework**
 
-An end-to-end quantitative modelling framework connecting historical consumer credit performance with contractual cash flows, competing-risks hazard estimation, LGD modelling, multi-tranche securitisation, and independent C++17 backtesting.
+An end-to-end quantitative modelling framework connecting historical consumer credit performance with contractual cash flows, competing-risks hazard estimation, LGD modelling, multi-tranche securitisation, Monte Carlo simulation, and independent C++17 backtesting.
 
 **From individual loan behaviour to structured credit investment performance.**
-
-
-#   C R E D I T F L O W  
- 
