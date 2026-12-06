@@ -5,10 +5,11 @@
 #include <string>
 #include <map>
 #include <cmath>
-#include <random>
 #include <iomanip>
 
 using namespace std;
+
+const double LGD = 0.9011;
 
 struct Loan {
     int id;
@@ -18,7 +19,9 @@ struct Loan {
     double funded_amnt;
     double int_rate;
     string actual_event;
-    int actual_months;
+    int months_observed;
+    int default_age;          // -1 if not defaulted
+    double exposure_at_default;
 };
 
 struct Hazard {
@@ -27,98 +30,156 @@ struct Hazard {
     double h_prepaid_early;
 };
 
-// Helper to read CSV rows
 vector<string> split(const string& s, char delim) {
     vector<string> elems;
     stringstream ss(s);
     string item;
-    while (getline(ss, item, delim)) {
-        elems.push_back(item);
-    }
+    while (getline(ss, item, delim)) elems.push_back(item);
     return elems;
 }
 
-int main() {
-    cout << "Starting CREDITFLOW C++ Backtester..." << endl;
-
-    // 1. Load Hazards into a map: key = "grade_term_month"
-    map<string, Hazard> hazard_map;
-    ifstream h_file("hazards_2015.csv");
-    string line;
-    getline(h_file, line); // skip header
-    while (getline(h_file, line)) {
-        auto cols = split(line, ',');
-        if (cols.size() < 6) continue;
-        string key = cols[1] + "_" + cols[2] + "_" + cols[3]; // grade_term_month
-        hazard_map[key] = {stod(cols[5]), stod(cols[6]), stod(cols[7])};
+double scheduled_balance(double principal, double apr_pct, int term, int month) {
+    double r = apr_pct / 100.0 / 12.0;
+    if (r == 0.0) return principal * (1.0 - (double)month / term);
+    double pmt = principal * r / (1.0 - pow(1.0 + r, -term));
+    double balance = principal;
+    for (int i = 0; i < month; ++i) {
+        double interest = balance * r;
+        double principal_paid = pmt - interest;
+        balance -= principal_paid;
+        if (balance < 0) balance = 0;
     }
-    cout << "Loaded " << hazard_map.size() << " hazard cohorts." << endl;
+    return balance;
+}
 
-    // 2. Load Loans
-    vector<Loan> loans;
-    ifstream l_file("actuals_2015.csv");
-    getline(l_file, line); // skip header
-    while (getline(l_file, line)) {
-        auto cols = split(line, ',');
-        if (cols.size() < 8) continue;
-        loans.push_back({
-            stoi(cols[0]), cols[1], cols[2], stoi(cols[3]),
-            stod(cols[4]), stod(cols[5]), cols[6], stoi(cols[7])
-        });
-    }
-    cout << "Loaded " << loans.size() << " loans for backtesting." << endl;
+void run_horizon(const vector<Loan>& loans,
+                 const map<string, Hazard>& hazard_map,
+                 int H) {
+    cout << "\n========== BACKTEST @ " << H << "-MONTH HORIZON ==========" << endl;
 
-        // 3. Backtest: Simulate each loan based on hazards
+    long n_loans = 0;
     double expected_defaults = 0.0;
     double expected_prepays = 0.0;
-    int actual_defaults = 0;
-    int actual_prepays = 0;
+    long actual_defaults = 0;
+    long actual_prepays = 0;
     double total_predicted_loss = 0.0;
     double total_actual_loss = 0.0;
 
     for (const auto& loan : loans) {
+        // Cohort filter: was the loan's fate within H months fully observed?
+        bool observed_beyond_H = (loan.months_observed >= H);
+        bool defaulted_within_H = (loan.actual_event == "default" && loan.default_age > 0 && loan.default_age <= H);
+        bool prepaid_within_H = ((loan.actual_event == "prepaid" || loan.actual_event == "prepaid_early")
+                                 && loan.months_observed <= H);
+        bool paid_off_within_H = (loan.actual_event == "paid_scheduled" && loan.months_observed <= H);
+
+        if (!(observed_beyond_H || defaulted_within_H || prepaid_within_H || paid_off_within_H)) continue;
+        n_loans++;
+
+        // ---- Predictions: cumulative hazard up to H ----
         double survival_prob = 1.0;
         double prob_default = 0.0;
         double prob_prepay = 0.0;
+        double expected_loss_loan = 0.0;
 
-        for (int m = 1; m <= loan.term_months; ++m) {
+        int max_month = min(H, loan.term_months);
+        for (int m = 1; m <= max_month; ++m) {
             string key = loan.grade + "_" + to_string(loan.term_months) + "_" + to_string(m);
-            if (hazard_map.find(key) != hazard_map.end()) {
-                Hazard h = hazard_map[key];
-                double p_exit_def = survival_prob * h.h_default;
-                double p_exit_pre = survival_prob * h.h_prepaid;
-                
-                prob_default += p_exit_def;
-                prob_prepay += p_exit_pre;
-                
-                survival_prob *= (1.0 - h.h_default - h.h_prepaid - h.h_prepaid_early);
-            }
+            auto it = hazard_map.find(key);
+            if (it == hazard_map.end()) continue;
+            Hazard h = it->second;
+
+            double p_def = survival_prob * h.h_default;
+            double p_pre = survival_prob * (h.h_prepaid + h.h_prepaid_early);
+
+            prob_default += p_def;
+            prob_prepay += p_pre;
+
+            double ead_m = scheduled_balance(loan.funded_amnt, loan.int_rate, loan.term_months, m);
+            expected_loss_loan += p_def * ead_m * LGD;
+
+            survival_prob *= (1.0 - h.h_default - h.h_prepaid - h.h_prepaid_early);
         }
 
-        // Aggregate expected outcomes (probability-weighted)
         expected_defaults += prob_default;
         expected_prepays += prob_prepay;
+        total_predicted_loss += expected_loss_loan;
 
-        // Track actuals
-        if (loan.actual_event == "default") {
+        // ---- Actuals: events within H months ----
+        if (loan.actual_event == "default" && loan.default_age > 0 && loan.default_age <= H) {
             actual_defaults++;
-            total_actual_loss += loan.funded_amnt * 0.9011;
-        } else if (loan.actual_event == "prepaid" || loan.actual_event == "prepaid_early") {
+            total_actual_loss += loan.exposure_at_default * LGD;
+        }
+        if ((loan.actual_event == "prepaid" || loan.actual_event == "prepaid_early")
+            && loan.months_observed <= H) {
             actual_prepays++;
         }
-
-        total_predicted_loss += prob_default * loan.funded_amnt * 0.9011;
     }
 
-    // 4. Output Results
-    cout << "\n--- BACKTEST RESULTS ---" << endl;
+    double actual_default_pct = 100.0 * actual_defaults / n_loans;
+    double predicted_default_pct = 100.0 * expected_defaults / n_loans;
+    double actual_prepay_pct = 100.0 * actual_prepays / n_loans;
+    double predicted_prepay_pct = 100.0 * expected_prepays / n_loans;
+
     cout << fixed << setprecision(2);
-    cout << "Actual Defaults:       " << actual_defaults << " (" << (100.0*actual_defaults/loans.size()) << "%)" << endl;
-    cout << "Predicted Defaults:    " << expected_defaults << " (" << (100.0*expected_defaults/loans.size()) << "%)" << endl;
-    cout << "Actual Prepayments:    " << actual_prepays << " (" << (100.0*actual_prepays/loans.size()) << "%)" << endl;
-    cout << "Predicted Prepayments: " << expected_prepays << " (" << (100.0*expected_prepays/loans.size()) << "%)" << endl;
-    cout << "\nActual Loss:    $" << total_actual_loss << endl;
-    cout << "Predicted Loss: $" << total_predicted_loss << endl;
+    cout << "Cohort (fate within " << H << "mo observed): " << n_loans << endl;
+    cout << "\n--- Default Rate ---" << endl;
+    cout << "Actual:    " << actual_default_pct << "%" << endl;
+    cout << "Predicted: " << predicted_default_pct << "%" << endl;
+    cout << "Error:     " << (predicted_default_pct - actual_default_pct) << " pp" << endl;
+    cout << "\n--- Prepayment Rate ---" << endl;
+    cout << "Actual:    " << actual_prepay_pct << "%" << endl;
+    cout << "Predicted: " << predicted_prepay_pct << "%" << endl;
+    cout << "Error:     " << (predicted_prepay_pct - actual_prepay_pct) << " pp" << endl;
+    cout << "\n--- Portfolio Loss (on cohort) ---" << endl;
+    cout << "Actual:    $" << total_actual_loss << endl;
+    cout << "Predicted: $" << total_predicted_loss << endl;
+    if (total_actual_loss > 0) {
+        double loss_err = (total_predicted_loss - total_actual_loss) / total_actual_loss * 100.0;
+        cout << "Error:     " << loss_err << "%" << endl;
+    }
+}
+
+int main() {
+    cout << "Starting CREDITFLOW C++ Backtester (fixed-horizon)..." << endl;
+
+    map<string, Hazard> hazard_map;
+    ifstream h_file("hazards_2015.csv");
+    string line;
+    getline(h_file, line);
+    while (getline(h_file, line)) {
+        auto cols = split(line, ',');
+        if (cols.size() < 8) continue;
+        try {
+            string key = cols[1] + "_" + cols[2] + "_" + cols[3];
+            hazard_map[key] = {stod(cols[5]), stod(cols[6]), stod(cols[7])};
+        } catch (...) {}
+    }
+    cout << "Loaded " << hazard_map.size() << " hazard cohorts." << endl;
+
+    vector<Loan> loans;
+    ifstream l_file("actuals_2015.csv");
+    getline(l_file, line);
+    int skipped = 0;
+    while (getline(l_file, line)) {
+        auto c = split(line, ',');
+        if (c.size() < 11) { skipped++; continue; }
+        try {
+            loans.push_back({
+                stoi(c[0]), c[1], c[2], stoi(c[3]),
+                stod(c[4]), stod(c[5]), c[6],
+                stoi(c[7]),       // months_observed
+                stoi(c[8]),       // default_age
+                stod(c[9])        // exposure_at_default
+            });
+        } catch (...) { skipped++; }
+    }
+    cout << "Loaded " << loans.size() << " loans";
+    if (skipped) cout << " (skipped " << skipped << " bad rows)";
+    cout << "." << endl;
+
+    run_horizon(loans, hazard_map, 24);
+    run_horizon(loans, hazard_map, 36);
 
     return 0;
 }
